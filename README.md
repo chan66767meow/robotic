@@ -2,6 +2,11 @@
 
 Block known Anthropic source networks (registered ASNs and published crawler/service addresses) with nftables or Cloudflare.
 
+To serve a short essay to ClaudeBot while leaving regular visitors and
+user-initiated Claude requests alone, use the optional
+[Cloudflare Worker](cloudflare/WORKER.md) on the target hostname instead of
+the blanket block rules below.
+
 ## Why This Exists
 
 From https://github.com/the-shop/mitnc/tree/main#why-this-exists
