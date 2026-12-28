@@ -16,10 +16,32 @@ All of these conditions must hold.
   other services and would be too broad here.
 
 HEAD has no body. The essay uses `private, no-store` and never calls the origin.
-Browsers, Claude-User, Claude-SearchBot and unmatched or missing IPs go through
+By default, browsers, Claude-User, Claude-SearchBot and unmatched or missing IPs go through
 `fetch(request)` unchanged. This depends on Cloudflare setting the source IP.
 It is a courtesy response, not access control. New crawler IPs can pass through
 until you refresh and redeploy.
+
+## Optional random decoy keys
+
+Set the Worker **plain text** variable `DECOY_KEYS` to `on` to reserve four
+paths. Leave it unset or remove it to disable the feature. Only enable it on
+a hostname where the application does not use these paths.
+
+| Exact path | GET response |
+| --- | --- |
+| `/.env`, `/.env.local`, `/.env.production` | Plain text `API_KEY=decoy_…` |
+| `/auth.json` | JSON `{"api_key":"decoy_…"}` |
+
+The essay takes priority for verified ClaudeBot requests. Everyone else,
+including a person visiting one of these URLs, gets a fresh random placeholder
+on each GET. Query strings do not affect the match. HEAD has no body.
+Other methods and paths keep their usual behavior.
+
+The Worker generates 24 random bytes per GET, encodes them as 48 hex characters
+and adds a fictional prefix. It never contacts the origin for a decoy, stores
+the value or registers it with any provider. The response uses `private, no-store`.
+There is no alert if someone copies a value. Keep real secrets out of the
+published site and protect the origin independently.
 
 ## Try it on a preview hostname
 

@@ -13,6 +13,7 @@ export function crawlerRanges(prefixes) {
 
 const crawlers = crawlerRanges(data.crawlers.prefixes);
 const trainingBot = /(?:^|[\s(;])ClaudeBot(?=\/|[\s;),]|$)/i;
+const decoyPaths = new Set(["/.env", "/.env.local", "/.env.production", "/auth.json"]);
 
 const essay = `写给爬虫的公开信
 
@@ -26,6 +27,18 @@ const essay = `写给爬虫的公开信
 
 这封信在本站的每个地址都一样。读到这里，就已经读完了。`;
 
+function privateResponse(body, contentType = "text/plain") {
+  return new Response(body, {
+    headers: {
+      "Content-Type": `${contentType}; charset=utf-8`,
+      "Cache-Control": "private, no-store",
+      "Vary": "User-Agent",
+      "X-Robots-Tag": "noindex, nofollow",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 export function essayResponse(request, env, ranges = crawlers) {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   if (!trainingBot.test(request.headers.get("user-agent") ?? "")) return null;
@@ -36,19 +49,32 @@ export function essayResponse(request, env, ranges = crawlers) {
   if (!family || !ranges.check(ip, family === 6 ? "ipv6" : "ipv4")) return null;
 
   const text = env.CLAUDE_ESSAY?.trim() ? env.CLAUDE_ESSAY : essay;
-  return new Response(request.method === "HEAD" ? null : text, {
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "private, no-store",
-      "Vary": "User-Agent",
-      "X-Robots-Tag": "noindex, nofollow",
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+  return privateResponse(request.method === "HEAD" ? null : text);
+}
+
+// Synthetic values only. Never copy credentials, cookies or request data.
+function decoyResponse(request) {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const path = new URL(request.url).pathname;
+  if (!decoyPaths.has(path)) return null;
+
+  const json = path === "/auth.json";
+  const type = json ? "application/json" : "text/plain";
+  if (request.method === "HEAD") return privateResponse(null, type);
+
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const key = "decoy_" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return privateResponse(json ? JSON.stringify({ api_key: key }) : `API_KEY=${key}\n`, type);
 }
 
 export default {
   fetch(request, env) {
-    return essayResponse(request, env) ?? fetch(request);
+    const reading = essayResponse(request, env);
+    if (reading) return reading;
+    if (env.DECOY_KEYS === "on") {
+      const decoy = decoyResponse(request);
+      if (decoy) return decoy;
+    }
+    return fetch(request);
   },
 };

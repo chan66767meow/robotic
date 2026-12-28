@@ -85,3 +85,52 @@ test("the original Request and origin response survive passthrough unchanged", a
   assert.equal(await (await worker.fetch(request(ua, ip, "/article?q=1"), env)).text(), env.CLAUDE_ESSAY);
   assert.equal(origin.mock.callCount(), requests.length);
 });
+
+const decoys = { ...env, DECOY_KEYS: "on" };
+
+for (const path of ["/.env", "/.env.local", "/.env.production", "/auth.json"]) {
+  test(`fresh synthetic keys for ${path} without an origin request`, async t => {
+    t.mock.method(globalThis, "fetch", () => assert.fail("unexpected origin fetch"));
+    const json = path === "/auth.json";
+    const req = request("Mozilla/5.0", "192.0.2.1", path + "?key=query-value");
+    req.headers.set("Authorization", "Bearer request-value");
+    const settings = { ...decoys, API_KEY: "binding-value" };
+    const keys = new Set();
+    for (let i = 0; i < 10; i++) {
+      const response = await worker.fetch(req, settings);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("cache-control"), /no-store/);
+      assert.match(response.headers.get("x-robots-tag"), /noindex/);
+      assert.equal(response.headers.get("content-type"),
+        (json ? "application/json" : "text/plain") + "; charset=utf-8");
+      const body = await response.text();
+      const key = json ? JSON.parse(body).api_key : body.slice("API_KEY=".length, -1);
+      assert.match(key, /^decoy_[0-9a-f]{48}$/);
+      assert.equal(body, json ? JSON.stringify({ api_key: key }) : `API_KEY=${key}\n`);
+      keys.add(key);
+    }
+    assert.equal(keys.size, 10);
+    const head = await worker.fetch(request("Browser", ip, path, "HEAD"), settings);
+    assert.equal(head.body, null);
+    assert.match(head.headers.get("cache-control"), /no-store/);
+    assert.equal((await worker.fetch(request(ua, ip, path), settings)).headers.get("content-type"),
+      "text/plain; charset=utf-8");
+    assert.equal(await (await worker.fetch(request(ua, ip, path), settings)).text(), env.CLAUDE_ESSAY);
+  });
+}
+
+test("decoys are opt-in, exact-path and read-only", async t => {
+  const original = new Response("original");
+  const origin = t.mock.method(globalThis, "fetch", async () => original);
+  for (const settings of [env, { DECOY_KEYS: "off" }]) {
+    assert.equal(await worker.fetch(request("Browser", ip, "/auth.json"), settings), original);
+  }
+  for (const [path, method] of [
+    ["/"], ["/robots.txt"], ["/assets/auth.json"], ["/.env.example"],
+    ["/auth.json/"], ["/article?path=/.env"], ["/auth.json", "POST"], ["/.env", "OPTIONS"],
+  ]) {
+    const req = request("Browser", ip, path, method);
+    assert.equal(await worker.fetch(req, decoys), original);
+    assert.equal(origin.mock.calls.at(-1).arguments[0], req);
+  }
+});
